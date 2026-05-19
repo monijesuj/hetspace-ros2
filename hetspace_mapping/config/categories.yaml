@@ -1,0 +1,22 @@
+# 16 semantic categories for YOLO-World open-vocabulary detection.
+# Channel index = position in this list + 1 (channel 0 is occupancy).
+# Edit freely to match your test environment.
+categories:
+  - chair
+  - couch
+  - bed
+  - tv
+  - refrigerator
+  - microwave
+  - sink
+  - toilet
+  - dining table
+  - potted plant
+  - laptop
+  - book
+  - bottle
+  - cup
+  - backpack
+  - person
+  - suitcase
+  - blue box

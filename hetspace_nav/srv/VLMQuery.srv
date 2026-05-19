@@ -1,0 +1,28 @@
+# Generic VLM HTTP service request.
+#
+# Wraps the SpaceOm/Qwen HTTP server endpoints (`/simple_image_chat` and
+# `/cot2`) used by the sim-side `SpaceOmHTTPWrapper`.
+#
+# `mode`:
+#   0 = simple_image_chat (single user_prompt + image)
+#   1 = cot2              (two-stage: user_prompt + cot_pred1 + user_prompt2)
+#
+# `return_string_probabilities`: comma-separated list of token strings the
+# server should return marginal probabilities for, e.g. "Yes,No". Empty
+# string => generate free-form text instead.
+
+uint8 MODE_SIMPLE = 0
+uint8 MODE_COT2   = 1
+
+uint8 mode
+sensor_msgs/Image image
+string user_prompt
+string user_prompt2          # MODE_COT2 only
+string cot_pred1             # MODE_COT2 only
+string return_string_probabilities
+---
+bool ok
+string error                  # populated when ok=false (timeout, bad json, ...)
+float64[] scores              # marginal probs over `return_string_probabilities`
+string response               # generated text
+float64 latency_s

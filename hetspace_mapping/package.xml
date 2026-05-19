@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>hetspace_mapping</name>
+  <version>0.1.0</version>
+  <description>Single-agent occupancy + semantic grid mapping for HetSpace real-robot deployment.
+    Consumes D455 RGB-D, YOLO-World open-vocab detections and MobileSAM masks;
+    produces a 17-channel top-down grid (1 occupancy + 16 semantic) plus a labeled point cloud.</description>
+  <maintainer email="jamesisegunoluwa@gmail.com">James</maintainer>
+  <license>MIT</license>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>cv_bridge</depend>
+  <depend>message_filters</depend>
+  <depend>visualization_msgs</depend>
+
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>vicon_bridge2</exec_depend>
+  <exec_depend>hetspace_discrete_ctrl</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

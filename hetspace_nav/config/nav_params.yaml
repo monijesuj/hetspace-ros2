@@ -1,0 +1,75 @@
+# Default parameters for the HetSpace frontier-driven object-goal demo.
+# Override at launch with `goal_class:=...`, `stop_distance_m:=...`, etc.
+
+vlm_client_node:
+  ros__parameters:
+    base_url: "http://localhost:8008"
+    timeout_s: 20.0
+    connect_check_s: 3.0
+    encode_format: "JPEG"
+    jpeg_quality: 85
+
+nav_orchestrator_node:
+  ros__parameters:
+    goal_class: "chair"
+    stop_distance_m: 1.0
+    facing_tolerance_rad: 0.35
+
+    # Frames must match the rest of the stack (vicon_bridge2 + static TFs).
+    world_frame: "map"
+    robot_frame: "vicon/unitree"
+
+    # Topics are wired to the existing mapping + control stack.
+    rgb_topic: "/camera/camera/color/image_raw"
+    targets_topic: "/map/targets"
+    occupancy_topic: "/map/occupancy"
+    cmd_topic: "/cmd/discrete_action"
+    status_topic: "/ctrl/status"
+    done_topic: "/nav/done"
+    vlm_service: "/vlm/query"
+
+    # Spin coverage before the perception query. 8x45° ~= one full
+    # rotation; the semantic mapper fills /map/occupancy and /map/targets
+    # while we rotate.
+    scan_rotations: 8
+
+    # VLM perception gate (only VLM call in the loop).
+    # Set vlm_enabled: false (or pass vlm_enabled:=false at launch) to bypass
+    # VLM entirely and use /map/targets as the sole oracle.
+    vlm_enabled: true
+    vlm_perception_required_yes: 1
+    vlm_perception_threshold: 0.6
+
+    # Frontier exploration (replaces VLM heading pick).
+    # frontier_obstacle_inflate_cells: pad walls by N grid cells before
+    #   planning so the robot doesn't pick goals against walls.
+    # frontier_arrive_d_m: how close to the centroid counts as "reached"
+    #   before transitioning back to SCANNING.
+    frontier_min_area_cells: 10
+    frontier_max_candidates: 5
+    # Obstacle inflation now driven by robot_radius_m (see below).
+    # At 5 cm/cell, ceil(0.32/0.05) = 7 cells; this value is the fallback
+    # minimum (effective = max of this and the radius-derived count).
+    frontier_obstacle_inflate_cells: 7
+    frontier_arrive_d_m: 0.4
+    forward_nudge_distance_m: 0.4
+
+    # Go1 half-width (290 mm) + 30 mm safety margin.
+    # At 5 cm/cell this gives ceil(0.32/0.05) = 7 cells of obstacle inflation.
+    robot_radius_m: 0.32
+
+    # Rotations used when re-scanning after arriving at a frontier (half-turn).
+    # Full initial scan still uses scan_rotations (8 x 45° = 360°).
+    scan_rotations_after_frontier: 4
+
+    # FMM path planner — obstacle-aware short-term goal computation.
+    # step_size: ring radius in grid cells for the short-term goal (~0.25m at 5cm/cell).
+    # unknown_is_obstacle: treat unexplored cells as blocked (conservative; avoids
+    #   driving into unmapped space).
+    fmm_step_size: 5
+    fmm_unknown_is_obstacle: true
+
+    # Episode-level safety bounds.
+    max_steps: 300
+    max_time_s: 600.0
+    pre_flight_timeout_s: 15.0

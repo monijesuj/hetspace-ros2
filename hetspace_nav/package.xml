@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>hetspace_nav</name>
+  <version>0.1.0</version>
+  <description>HetSpace VLM-driven Object-Goal navigation for the Unitree quadruped.
+    Bridges a remote SpaceOm/Qwen VLM HTTP server to the discrete action layer
+    via a perception-gate + goal-projector + orchestrator state machine —
+    the real-robot counterpart to the Habitat sim's per-episode decision loop.</description>
+  <maintainer email="jamesisegunoluwa@gmail.com">James</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>cv_bridge</depend>
+  <depend>hetspace_discrete_ctrl</depend>
+
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <exec_depend>ros2launch</exec_depend>
+
+  <member_of_group>rosidl_interface_packages</member_of_group>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

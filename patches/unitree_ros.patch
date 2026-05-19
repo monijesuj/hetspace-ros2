@@ -1,0 +1,81 @@
+diff --git a/package.xml b/package.xml
+index 1b6cfdb..4891c90 100644
+--- a/package.xml
++++ b/package.xml
+@@ -8,16 +8,26 @@
+   <license>GPL-3.0</license>
+ 
+   <buildtool_depend>ament_cmake</buildtool_depend>
++  <buildtool_depend>ament_cmake_python</buildtool_depend>
++  
+   <build_depend>rosidl_default_generators</build_depend>
+   <build_depend>boost</build_depend>
+ 
+   <depend>rclcpp</depend>
+-  <depend>std_msgs</depend>
+   <depend>sensor_msgs</depend>
+   <depend>geometry_msgs</depend>
+   <depend>nav_msgs</depend>
+   <depend>tf2</depend>
+   <depend>tf2_ros</depend>
++  <depend>rclcpp_action</depend>
++  <depend>std_srvs</depend>
++  <depend>nav2_msgs</depend>
++  
++  <!-- Python dependencies -->
++  <exec_depend>rclpy</exec_depend>
++  <exec_depend>tf_transformations</exec_depend>
++  <exec_depend>python3-matplotlib</exec_depend>
++  <exec_depend>python3-tkinter</exec_depend>
+ 
+   <exec_depend>rosidl_default_runtime</exec_depend>
+ 
+@@ -29,4 +39,4 @@
+   <export>
+     <build_type>ament_cmake</build_type>
+   </export>
+-</package>
++</package>
+\ No newline at end of file
+diff --git a/src/unitree_ros.cpp b/src/unitree_ros.cpp
+index e641961..46ab4e8 100644
+--- a/src/unitree_ros.cpp
++++ b/src/unitree_ros.cpp
+@@ -141,8 +141,8 @@ void UnitreeRosNode::check_robot_battery_callback_() {
+         RCLCPP_ERROR(this->get_logger(),
+                      "Robot battery level is low. Currently at: %hhu%%",
+                      batt_level);
+-        unitree_driver_->stop();
+-        throw std::runtime_error("Robot battery low. Shutting down Driver Node");
++        // unitree_driver_->stop();
++        // throw std::runtime_error("Robot battery low. Shutting down Driver Node");
+     }
+     RCLCPP_INFO(this->get_logger(), "Robot battery level is at: %hhu%%", batt_level);
+ }
+diff --git a/utils/faceLightSDK_Nano/CMakeLists.txt b/utils/faceLightSDK_Nano/CMakeLists.txt
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/include/FaceLightClient.h b/utils/faceLightSDK_Nano/include/FaceLightClient.h
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/include/LEDPixel.h b/utils/faceLightSDK_Nano/include/LEDPixel.h
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/lib/libfaceLight_SDK_amd64.so b/utils/faceLightSDK_Nano/lib/libfaceLight_SDK_amd64.so
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/lib/libfaceLight_SDK_arm64.so b/utils/faceLightSDK_Nano/lib/libfaceLight_SDK_arm64.so
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/main.cpp b/utils/faceLightSDK_Nano/main.cpp
+old mode 100755
+new mode 100644
+diff --git a/utils/faceLightSDK_Nano/version.txt b/utils/faceLightSDK_Nano/version.txt
+old mode 100755
+new mode 100644
+diff --git a/utils/unitree_legged_sdk b/utils/unitree_legged_sdk
+--- a/utils/unitree_legged_sdk
++++ b/utils/unitree_legged_sdk
+@@ -1 +1 @@
+-Subproject commit a9d0b9be475470bef4f46bfe376df8e9620d03ec
++Subproject commit a9d0b9be475470bef4f46bfe376df8e9620d03ec-dirty

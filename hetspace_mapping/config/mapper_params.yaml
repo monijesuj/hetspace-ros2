@@ -1,0 +1,54 @@
+semantic_mapper:
+  ros__parameters:
+    # Frames
+    world_frame: map
+    camera_optical_frame: camera_color_optical_frame
+
+    # Input topics (match realsense-ros defaults; override in launch if namespaced)
+    # Input topics (match realsense-ros defaults; override in launch if namespaced)
+    rgb_topic: /camera/camera/color/image_raw
+    depth_topic: /camera/camera/aligned_depth_to_color/image_raw
+    info_topic: /camera/camera/color/camera_info
+    sync_slop: 0.05
+
+    # Map geometry
+    map_size_m: 12.0         # 12 m x 12 m square map
+    resolution_m: 0.05       # 5 cm / cell => 240x240 grid
+    map_origin_xy: [-6.0, -6.0]  # map lower-left corner in world coords
+
+    # Update rate
+    update_hz: 2.0           # Jetson-friendly; compute-bound at 3+
+
+    # Depth preprocessing
+    depth_scale: 0.001       # 16UC1 mm -> m (realsense default)
+    depth_min_m: 0.3
+    depth_max_m: 4.0
+    depth_downsample: 2      # factor; 640x480 -> 320x240
+
+    # Detection thresholds
+    yolo_conf: 0.4
+    yolo_iou: 0.5
+    min_mask_area_px: 100
+
+    # Log-odds occupancy (clamped). l_occ lowered + threshold raised so a
+    # drifting stationary pose needs ~3 consistent hits to mark a cell —
+    # kills the "everywhere occupied" halo from sub-cm odometry jitter.
+    l_occ: 0.7               # logit for occupied hit (was 0.85)
+    l_free: -0.2             # logit for free pass-through
+    l_min: -3.0
+    l_max: 3.5
+    obstacle_threshold: 1.5  # publish OccupancyGrid=100 above this (was 1.2)
+
+    # TF lookup: False = use TF at depth stamp (correct alignment).
+    # True = latest TF (smears map when pose jitters). We want False now
+    # that rgbd_odometry is stable.
+    use_latest_tf: false
+    tf_timeout: 0.25
+
+    # Model paths (absolute on the AGX)
+    yolo_weights: /home/isr-orin/James/YOLO-World/weights/yolov8s-worldv2.pt
+    mobilesam_weights: /home/isr-orin/James/weights/mobile_sam.pt
+
+    # Performance
+    device: cuda:0
+    half_precision: true
