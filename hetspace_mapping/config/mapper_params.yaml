@@ -26,8 +26,8 @@ semantic_mapper:
     depth_downsample: 2      # factor; 640x480 -> 320x240
 
     # Detection thresholds
-    yolo_conf: 0.4
-    yolo_iou: 0.5
+    yoloe_conf: 0.4
+    yoloe_iou: 0.5
     min_mask_area_px: 100
 
     # Log-odds occupancy (clamped). l_occ lowered + threshold raised so a
@@ -45,9 +45,10 @@ semantic_mapper:
     use_latest_tf: false
     tf_timeout: 0.25
 
-    # Model paths (absolute on the AGX)
-    yolo_weights: /home/isr-orin/James/YOLO-World/weights/yolov8s-worldv2.pt
-    mobilesam_weights: /home/isr-orin/James/weights/mobile_sam.pt
+    # YOLOE model path. Use an absolute path to a local .pt file, or a model
+    # name (e.g. yoloe-11s-seg.pt) to auto-download on first run.
+    # Variants by compute budget: yoloe-11s-seg (Orin Nano), yoloe-11m-seg (AGX)
+    yoloe_weights: yoloe-11s-seg.pt
 
     # Performance
     device: cuda:0

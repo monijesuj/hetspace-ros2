@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Single-agent occupancy + semantic grid mapper.
 
-Subscribes to synced RGB+Depth+CameraInfo from a D455 via realsense-ros,
-looks up the world->camera_optical TF (Vicon or RTAB-Map), runs YOLO-World
-for open-vocab detections and MobileSAM for masks, then updates a
-17-channel top-down grid: channel 0 occupancy (log-odds), channels 1..N
-one-hot semantic hits.
+Subscribes to synced RGB+Depth+CameraInfo from a D435i via realsense-ros,
+looks up the world->camera_optical TF (Vicon or RTAB-Map), runs YOLOE
+for open-vocab detection + instance segmentation in a single forward pass,
+then updates a 17-channel top-down grid: channel 0 occupancy (log-odds),
+channels 1..N one-hot semantic hits.
+
+Replaces the previous YOLO-World + MobileSAM two-stage pipeline with a
+single YOLOE-seg model, which is significantly faster on the Orin Nano.
 
 Publishes:
     /map/occupancy         nav_msgs/OccupancyGrid
@@ -85,8 +88,8 @@ class SemanticMapper(Node):
             ('depth_min_m', 0.3),
             ('depth_max_m', 6.0),
             ('depth_downsample', 2),
-            ('yolo_conf', 0.5),
-            ('yolo_iou', 0.5),
+            ('yoloe_conf', 0.4),
+            ('yoloe_iou', 0.5),
             ('min_mask_area_px', 100),
             # log-odds: tuned for proper raycast (less aggressive than original)
             ('l_occ', 0.7),
@@ -100,8 +103,7 @@ class SemanticMapper(Node):
             # TF lookup: use latest-available (True) vs stamp-matched (False)
             ('use_latest_tf', True),
             ('tf_timeout', 0.2),
-            ('yolo_weights', ''),
-            ('mobilesam_weights', ''),
+            ('yoloe_weights', 'yoloe-11s-seg.pt'),
             ('device', 'cuda:0'),
             ('half_precision', True),
             ('categories_yaml', ''),
@@ -150,8 +152,8 @@ class SemanticMapper(Node):
         self.d_min = float(g('depth_min_m').value)
         self.d_max = float(g('depth_max_m').value)
         self.ds = int(g('depth_downsample').value)
-        self.yolo_conf = float(g('yolo_conf').value)
-        self.yolo_iou = float(g('yolo_iou').value)
+        self.yoloe_conf = float(g('yoloe_conf').value)
+        self.yoloe_iou = float(g('yoloe_iou').value)
         self.min_mask_px = int(g('min_mask_area_px').value)
         self.l_occ = float(g('l_occ').value)
         self.l_free = float(g('l_free').value)
@@ -216,7 +218,7 @@ class SemanticMapper(Node):
         self.sem = np.zeros((self.num_cats, self.grid_n, self.grid_n), dtype=np.uint16)
 
         # --- models ---------------------------------------------------------
-        self._load_models(g('yolo_weights').value, g('mobilesam_weights').value)
+        self._load_models(g('yoloe_weights').value)
 
         # --- I/O ------------------------------------------------------------
         self.bridge = CvBridge()
@@ -259,23 +261,25 @@ class SemanticMapper(Node):
         )
 
     # --------------------------- model loading -----------------------------
-    def _load_models(self, yolo_path: str, sam_path: str):
+    def _load_models(self, yoloe_path: str):
         try:
-            from ultralytics import YOLOWorld, SAM
+            from ultralytics import YOLOE
         except ImportError as e:
             self.get_logger().fatal(f'ultralytics not installed: {e}')
             raise
-        self.get_logger().info(f'Loading YOLO-World: {yolo_path}')
-        self.yolo = YOLOWorld(yolo_path)
-        self.yolo.set_classes(self.categories)
-        self.get_logger().info(f'Loading MobileSAM: {sam_path}')
-        self.sam = SAM(sam_path)
+        self.get_logger().info(f'Loading YOLOE: {yoloe_path}')
+        self.yoloe = YOLOE(yoloe_path)
+        text_pe = self.yoloe.get_text_pe(self.categories)
+        self.yoloe.set_classes(self.categories, text_pe)
         self._warmup()
 
     def _warmup(self):
         dummy = np.zeros((480, 640, 3), dtype=np.uint8)
-        _ = self.yolo.predict(dummy, conf=self.yolo_conf, iou=self.yolo_iou, verbose=False)
-        self.get_logger().info('Model warmup complete.')
+        _ = self.yoloe.predict(
+            dummy, conf=self.yoloe_conf, iou=self.yoloe_iou,
+            device=self.device, half=self.half, verbose=False,
+        )
+        self.get_logger().info('YOLOE warmup complete.')
 
     # --------------------------- callbacks ---------------------------------
     def _rgbd_cb(self, rgb_msg: Image, depth_msg: Image, info_msg: CameraInfo):
@@ -307,14 +311,9 @@ class SemanticMapper(Node):
         T_wc = transform_to_matrix(t)
 
         t0 = time.time()
-        boxes, cls_ids, confs = self._detect(rgb)
-        masks = self._segment(rgb, boxes) if len(boxes) else None
+        boxes, cls_ids, confs, masks = self._detect_and_segment(rgb, depth.shape[:2])
 
-        # align mask resolution to depth if SAM returns a different size
-        if masks is not None:
-            masks = self._align_masks(masks, depth.shape[:2])
-
-        self._integrate(depth, K, T_wc, masks, cls_ids)
+        self._integrate(depth, K, T_wc, masks if len(boxes) else None, cls_ids)
         self._publish(stamp)
 
         dt_ms = 1e3 * (time.time() - t0)
@@ -332,41 +331,43 @@ class SemanticMapper(Node):
             )
 
     # --------------------------- perception --------------------------------
-    def _detect(self, rgb_bgr: np.ndarray):
-        res = self.yolo.predict(
-            rgb_bgr, conf=self.yolo_conf, iou=self.yolo_iou,
+    def _detect_and_segment(self, rgb_bgr: np.ndarray, depth_hw: tuple):
+        """Single YOLOE forward pass — returns boxes, class ids, confs, and masks.
+
+        Masks are resized to depth_hw (nearest-neighbor) when YOLOE returns
+        them at a different resolution (it typically matches the input image).
+        Returns empty arrays when no detections are found.
+        """
+        empty = (
+            np.zeros((0, 4), dtype=np.float32),
+            np.zeros((0,), dtype=np.int64),
+            np.zeros((0,), dtype=np.float32),
+            None,
+        )
+        res = self.yoloe.predict(
+            rgb_bgr, conf=self.yoloe_conf, iou=self.yoloe_iou,
             device=self.device, half=self.half, verbose=False,
         )[0]
         if res.boxes is None or len(res.boxes) == 0:
-            return (np.zeros((0, 4), dtype=np.float32),
-                    np.zeros((0,), dtype=np.int64),
-                    np.zeros((0,), dtype=np.float32))
+            return empty
+
         xyxy = res.boxes.xyxy.cpu().numpy().astype(np.float32)
         cls = res.boxes.cls.cpu().numpy().astype(np.int64)
         conf = res.boxes.conf.cpu().numpy().astype(np.float32)
-        return xyxy, cls, conf
 
-    def _segment(self, rgb_bgr: np.ndarray, boxes_xyxy: np.ndarray) -> Optional[np.ndarray]:
-        if len(boxes_xyxy) == 0:
-            return None
-        res = self.sam.predict(
-            rgb_bgr, bboxes=boxes_xyxy, device=self.device, verbose=False,
-        )[0]
-        if res.masks is None:
-            return None
-        return res.masks.data.cpu().numpy().astype(bool)  # (N, H, W)
+        masks: Optional[np.ndarray] = None
+        if res.masks is not None:
+            raw = res.masks.data.cpu().numpy().astype(bool)  # (N, H, W)
+            H_tgt, W_tgt = depth_hw
+            if raw.shape[1] != H_tgt or raw.shape[2] != W_tgt:
+                raw = np.stack([
+                    cv2.resize(m.astype(np.uint8), (W_tgt, H_tgt),
+                               interpolation=cv2.INTER_NEAREST).astype(bool)
+                    for m in raw
+                ])
+            masks = raw
 
-    def _align_masks(self, masks: np.ndarray, target_hw: tuple) -> np.ndarray:
-        """Resize masks to match depth image resolution (nearest neighbor)."""
-        H_tgt, W_tgt = target_hw
-        if masks.shape[1] == H_tgt and masks.shape[2] == W_tgt:
-            return masks
-        resized = np.stack([
-            cv2.resize(m.astype(np.uint8), (W_tgt, H_tgt),
-                       interpolation=cv2.INTER_NEAREST).astype(bool)
-            for m in masks
-        ])
-        return resized
+        return xyxy, cls, conf, masks
 
     # --------------------------- grid update -------------------------------
     def _integrate(self, depth, K, T_wc, masks, cls_ids):

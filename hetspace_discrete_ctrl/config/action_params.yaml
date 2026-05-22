@@ -5,12 +5,9 @@ discrete_action_node:
     cmd_vel_topic:    /cmd_vel
     status_topic:     /ctrl/status
     odom_topic:       /odom
-    stand_up_topic:   stand_up      # std_msgs/Empty (Unitree driver default)
-    stand_down_topic: stand_down
 
     # --- velocity envelope (m/s, rad/s) -------------------------------
-    # Conservative defaults; the Unitree gait controller clamps
-    # internally too. Bump these once you've validated open-loop runs.
+    # Tune per robot. Bump these once you've validated open-loop runs.
     linear_velocity:  0.30
     angular_velocity: 0.50
 
@@ -20,7 +17,7 @@ discrete_action_node:
     turn_large_rad:   0.7853981633974483     # 45 deg
 
     # --- loop / safety ------------------------------------------------
-    publish_hz:       20.0   # MUST be > 2.5 Hz (driver 400 ms watchdog)
+    publish_hz:       20.0
     ramp_time_s:      0.15   # ease-in / ease-out to avoid jerk
     watchdog_grace_s: 1.5    # extra wall-clock buffer before abort
     post_stop_pulses: 5      # zero-Twist messages emitted after each stop

@@ -10,7 +10,6 @@ stack (depth + Vicon + semantic_mapper).
 State machine
 -------------
   PRECHECK -> verify TF (world->robot) before any motion
-  STANDING -> issue STAND_UP, wait for SUCCESS
   SCANNING -> spin in place; the mapper fills /map/occupancy and /map/targets
   AWAITING_PERCEPTION -> RGB to VLM with the perception prompt; wait on future
      hit  + target in /map/targets   -> PURSUING (object centroid)
@@ -25,7 +24,7 @@ State machine
                           on arrival -> SCANNING
   PURSUING            -> turn-then-go to nearest /map/targets cylinder;
                           terminate at stop_distance from border + facing tol.
-  DONE / FAILED       -> terminal; STOP (and STAND_DOWN on FAILED).
+  DONE / FAILED       -> terminal; STOP sent.
 
 All motion is gated on ActionStatus completion. VLM perception calls are
 non-blocking (call_async) — the tick polls future.done(). Frontier
@@ -73,15 +72,14 @@ def quat_to_yaw(qx: float, qy: float, qz: float, qw: float) -> float:
 
 class State(IntEnum):
     PRECHECK = 0
-    STANDING = 1
-    WAITING_MAPPER = 2       # hold still until semantic_mapper publishes
-    SCANNING = 3
-    AWAITING_PERCEPTION = 4
-    MOVING_TO_FRONTIER = 5   # turn-then-go to selected frontier centroid
-    MOVING = 6               # one-shot DiscreteCmd in flight (forward nudge)
-    PURSUING = 7             # turn-then-go to /map/targets centroid
-    DONE = 8
-    FAILED = 9
+    WAITING_MAPPER = 1       # hold still until semantic_mapper publishes
+    SCANNING = 2
+    AWAITING_PERCEPTION = 3
+    MOVING_TO_FRONTIER = 4   # turn-then-go to selected frontier centroid
+    MOVING = 5               # one-shot DiscreteCmd in flight (forward nudge)
+    PURSUING = 6             # turn-then-go to /map/targets centroid
+    DONE = 7
+    FAILED = 8
 
 
 # Sensor-topic QoS — RealSense uses BestEffort/KeepLast(1).
@@ -102,7 +100,7 @@ class NavOrchestratorNode(Node):
 
             # Frames / topics
             ('world_frame',                'map'),
-            ('robot_frame',                'vicon/unitree'),
+            ('robot_frame',                'vicon/wheeled_robot'),
             ('rgb_topic',                  '/camera/camera/color/image_raw'),
             ('targets_topic',              '/map/targets'),
             ('occupancy_topic',            '/map/occupancy'),
@@ -115,7 +113,6 @@ class NavOrchestratorNode(Node):
             ('decision_period_s',          0.2),
             ('max_steps',                  120),
             ('max_time_s',                 240.0),
-            ('issue_stand_up',             True),
 
             # Scan behaviour
             ('scan_rotations',             8),     # 8 * 45° = 360°
@@ -162,13 +159,11 @@ class NavOrchestratorNode(Node):
 
             # Safety
             ('pre_flight_timeout_s',       5.0),
-            # Hold still after STAND_UP until the semantic mapper warms up
-            # (YOLO-World + MobileSAM load take ~10-15s on Jetson). Gated
-            # on first /map/occupancy arrival.
-            ('mapper_ready_timeout_s',     45.0),
+            # Hold still until the semantic mapper warms up (YOLOE loads in
+            # ~5-8s on Orin Nano). Gated on first /map/occupancy arrival.
+            ('mapper_ready_timeout_s',     30.0),
             ('tf_failure_threshold',       5),
             ('action_failure_threshold',   2),
-            ('stand_down_on_abort',        True),
             ('shutdown_after_done_s',      2.0),
             # Reject TF transforms older than this many seconds — prevents
             # acting on stale Vicon data when tracking drops.
@@ -183,7 +178,6 @@ class NavOrchestratorNode(Node):
         self.robot_frame     = str(p('robot_frame').value)
         self.max_steps       = int(p('max_steps').value)
         self.max_time        = float(p('max_time_s').value)
-        self.issue_stand     = bool(p('issue_stand_up').value)
 
         self.scan_rotations  = int(p('scan_rotations').value)
         self.scan_action     = int(p('scan_action').value)
@@ -210,7 +204,6 @@ class NavOrchestratorNode(Node):
         self.mapper_ready_to = float(p('mapper_ready_timeout_s').value)
         self.tf_fail_max     = int(p('tf_failure_threshold').value)
         self.act_fail_max    = int(p('action_failure_threshold').value)
-        self.stand_down_abt  = bool(p('stand_down_on_abort').value)
         self.tf_max_age      = float(p('tf_max_age_s').value)
         self.shutdown_delay  = float(p('shutdown_after_done_s').value)
 
@@ -360,27 +353,11 @@ class NavOrchestratorNode(Node):
 
         # Pending action?
         if self.expecting_status_for is not None:
-            # Guard against the discrete_action_node never responding
-            # (e.g. STAND_UP when the robot is already standing and the
-            # driver doesn't echo a status).  After 5 s we force-clear.
-            if self.state == State.STANDING:
-                elapsed = self._now() - self.start_t
-                if elapsed > self.pre_flight_to + 5.0:
-                    self.get_logger().warn(
-                        "STANDING: STAND_UP status never received "
-                        f"({elapsed:.1f}s) — forcing transition")
-                    self.expecting_status_for = None
-                    self._begin_wait_mapper()
             return
 
         # State dispatch
         if self.state == State.PRECHECK:
             self._precheck_step()
-        elif self.state == State.STANDING:
-            # STAND_UP completion already drove us out of this state via
-            # _on_action_completed; if we land here it means we never sent
-            # STAND_UP (issue_stand=False edge case).
-            self._begin_wait_mapper()
         elif self.state == State.WAITING_MAPPER:
             self._wait_mapper_step()
         elif self.state == State.SCANNING:
@@ -404,8 +381,7 @@ class NavOrchestratorNode(Node):
                 self.get_logger().error(
                     f"PRECHECK timeout: TF never resolved in "
                     f"{self.pre_flight_to}s — refusing to move. ({e})")
-                self._fail_terminal('precheck_tf_unavailable',
-                                    send_stand_down=False)
+                self._fail_terminal('precheck_tf_unavailable')
             else:
                 self.get_logger().info(
                     f"PRECHECK: still waiting for TF "
@@ -413,11 +389,7 @@ class NavOrchestratorNode(Node):
                     throttle_duration_sec=1.0)
             return
         self.get_logger().info("PRECHECK passed — TF resolved.")
-        if self.issue_stand:
-            self._send(DiscreteCmd.STAND_UP)
-            self.state = State.STANDING
-        else:
-            self._begin_wait_mapper()
+        self._begin_wait_mapper()
 
     def _begin_wait_mapper(self):
         # If the mapper already published an occupancy grid (e.g. orchestrator
@@ -892,12 +864,6 @@ class NavOrchestratorNode(Node):
 
     def _on_action_completed(self, action_id: int, success: bool):
         # Bridge from one state's action result into the next state.
-        if self.state == State.STANDING and action_id == DiscreteCmd.STAND_UP:
-            if success:
-                self._begin_wait_mapper()
-            else:
-                self._abort('stand_up_failed')
-            return
         if self.state == State.SCANNING:
             self.scan_done += 1
             return
@@ -915,26 +881,19 @@ class NavOrchestratorNode(Node):
     # ----------------------------- terminal -------------------------------
     def _finish(self, reason: str):
         self._publish_action(DiscreteCmd.STOP)
-        self._publish_action(DiscreteCmd.STAND_DOWN)
         self.done_pub.publish(String(data=f'success: {reason}'))
-        self.get_logger().info(
-            f"nav_orchestrator DONE: {reason} (STOP + STAND_DOWN sent)")
+        self.get_logger().info(f"nav_orchestrator DONE: {reason} (STOP sent)")
         self.state = State.DONE
         self._schedule_shutdown()
 
     def _abort(self, reason: str):
-        self._fail_terminal(reason, send_stand_down=self.stand_down_abt)
+        self._fail_terminal(reason)
 
-    def _fail_terminal(self, reason: str, send_stand_down: bool):
+    def _fail_terminal(self, reason: str):
         self.state = State.FAILED
         self._publish_action(DiscreteCmd.STOP)
-        if send_stand_down:
-            self._publish_action(DiscreteCmd.STAND_DOWN)
-            note = ' (STOP + STAND_DOWN sent)'
-        else:
-            note = ' (STOP sent)'
         self.done_pub.publish(String(data=f'failed: {reason}'))
-        self.get_logger().error(f"nav_orchestrator FAILED: {reason}{note}")
+        self.get_logger().error(f"nav_orchestrator FAILED: {reason} (STOP sent)")
         self._schedule_shutdown()
 
     def _publish_action(self, action_id: int):
@@ -977,11 +936,8 @@ class NavOrchestratorNode(Node):
         try:
             if self.state in (State.SCANNING, State.MOVING,
                               State.MOVING_TO_FRONTIER, State.PURSUING,
-                              State.STANDING, State.WAITING_MAPPER,
-                              State.AWAITING_PERCEPTION):
+                              State.WAITING_MAPPER, State.AWAITING_PERCEPTION):
                 self._publish_action(DiscreteCmd.STOP)
-                if self.stand_down_abt:
-                    self._publish_action(DiscreteCmd.STAND_DOWN)
         except Exception:
             pass
         return super().destroy_node()

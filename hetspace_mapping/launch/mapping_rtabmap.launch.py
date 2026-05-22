@@ -137,13 +137,6 @@ def generate_launch_description():
 
     use_imu = DeclareLaunchArgument('use_imu', default_value='true')
 
-    # NEW: Launch the Unitree hardware driver
-    unitree_driver = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(PathJoinSubstitution([
-            FindPackageShare('unitree_ros'), 'launch', 'unitree_driver_launch.py',
-        ]))
-    )
-
     realsense = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
             FindPackageShare('realsense2_camera'), 'launch', 'rs_launch.py',
@@ -152,31 +145,30 @@ def generate_launch_description():
             'align_depth.enable': 'true',
             'enable_color': 'true',
             'enable_depth': 'true',
-            'enable_gyro': 'false', # Disabled: Using Unitree IMU instead
-            'enable_accel': 'false', # Disabled: Using Unitree IMU instead
+            # D435i has onboard IMU (BMI055); enable for rgbd_odometry.
+            'enable_gyro': 'true',
+            'enable_accel': 'true',
             'rgb_camera.color_profile': '640x480x30',
             'depth_module.depth_profile': '640x480x30',
-            'rgb_camera.auto_exposure_priority': 'false', # Forces true 30 FPS
+            'rgb_camera.auto_exposure_priority': 'false',
         }.items(),
     )
 
-    # Rotate raw Unitree IMU (FRD body) into ROS FLU body convention. This
-    # re-writes the float fields inside sensor_msgs/Imu — a static_transform
-    # CANNOT do this because TF rotates frames, not message payloads.
+    # D435i IMU correction node. The D435i IMU (BMI055) outputs in ROS FLU
+    # convention natively; set rotation_mode to identity. Orientation from
+    # the D435i's built-in estimator is generally reliable; set
+    # ignore_orientation: false if you want RTAB-Map to use it.
     imu_corrector = Node(
         package='hetspace_mapping',
         executable='imu_corrector_node',
         name='imu_corrector',
         output='screen',
         parameters=[{
-            'input_topic':     '/imu',
-            'output_topic':    '/imu/corrected',
-            'output_frame_id': 'imu_link',
-            'rotation_mode':   'identity',  # driver already outputs FLU
-            # Unitree's on-board attitude estimator drifts during gait cycles;
-            # flag orientation as unknown so RTAB-Map uses accel/gyro only for
-            # gravity alignment. Flip to False if you validate the quaternion.
-            'ignore_orientation': True,
+            'input_topic':        '/camera/camera/imu',
+            'output_topic':       '/imu/corrected',
+            'output_frame_id':    'imu_link',
+            'rotation_mode':      'identity',
+            'ignore_orientation': False,
         }],
     )
 
@@ -284,7 +276,6 @@ def generate_launch_description():
 
     return LaunchDescription([
         use_imu,
-        unitree_driver,
         realsense,
         imu_corrector,       # rotate IMU data BEFORE rgbd_odom subscribes
         rgbd_odom,

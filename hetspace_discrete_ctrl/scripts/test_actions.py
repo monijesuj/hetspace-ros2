@@ -2,7 +2,6 @@
 """CLI tester for the HetSpace discrete-action controller.
 
 Examples:
-    ros2 run hetspace_discrete_ctrl test_actions.py --action stand_up
     ros2 run hetspace_discrete_ctrl test_actions.py --action move_forward
     ros2 run hetspace_discrete_ctrl test_actions.py --action turn_left_small
     ros2 run hetspace_discrete_ctrl test_actions.py --action move_forward --override 0.5
@@ -30,8 +29,6 @@ _NAME_TO_ID = {
     'turn_right_small':  DiscreteCmd.TURN_RIGHT_SMALL,
     'turn_left_large':   DiscreteCmd.TURN_LEFT_LARGE,
     'turn_right_large':  DiscreteCmd.TURN_RIGHT_LARGE,
-    'stand_up':          DiscreteCmd.STAND_UP,
-    'stand_down':        DiscreteCmd.STAND_DOWN,
 }
 
 _STATUS_NAME = {

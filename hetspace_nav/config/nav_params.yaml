@@ -17,7 +17,7 @@ nav_orchestrator_node:
 
     # Frames must match the rest of the stack (vicon_bridge2 + static TFs).
     world_frame: "map"
-    robot_frame: "vicon/unitree"
+    robot_frame: "vicon/wheeled_robot"
 
     # Topics are wired to the existing mapping + control stack.
     rgb_topic: "/camera/camera/color/image_raw"
@@ -54,8 +54,8 @@ nav_orchestrator_node:
     frontier_arrive_d_m: 0.4
     forward_nudge_distance_m: 0.4
 
-    # Go1 half-width (290 mm) + 30 mm safety margin.
-    # At 5 cm/cell this gives ceil(0.32/0.05) = 7 cells of obstacle inflation.
+    # Wheeled robot radius + safety margin. Adjust to your robot's footprint.
+    # At 5 cm/cell, ceil(robot_radius_m/0.05) gives obstacle inflation cells.
     robot_radius_m: 0.32
 
     # Rotations used when re-scanning after arriving at a frontier (half-turn).

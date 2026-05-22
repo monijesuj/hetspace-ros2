@@ -1,10 +1,9 @@
 """Single-shot demo: full real-robot stack + naive goto-object navigator.
 
-Brings up RealSense + Vicon + semantic_mapper + unitree_driver + discrete
-action controller, then starts goto_object_node which:
-  1. Issues STAND_UP.
-  2. Drives toward the closest detected `goal_class` instance.
-  3. Stops when within `stop_distance_m` of it AND facing it.
+Brings up RealSense D435i + Vicon + semantic_mapper + discrete action
+controller, then starts goto_object_node which:
+  1. Drives toward the closest detected `goal_class` instance.
+  2. Stops when within `stop_distance_m` of it AND facing it.
 
 Usage:
     xvfb-run -a ros2 launch hetspace_discrete_ctrl goto_object.launch.py goal_class:=chair
@@ -23,7 +22,7 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('goal_class',      default_value='chair'),
         DeclareLaunchArgument('stop_distance_m', default_value='1.0'),
-        DeclareLaunchArgument('vicon_subject',   default_value='vicon/unitree'),
+        DeclareLaunchArgument('vicon_subject',   default_value='vicon/wheeled_robot'),
     ]
 
     real_robot = IncludeLaunchDescription(

@@ -1,7 +1,7 @@
 """Full HetSpace demo: real-robot stack + VLM-driven object-goal orchestrator.
 
-Brings up the existing real-robot bringup (RealSense + Vicon + semantic
-mapper + Unitree driver + discrete-action controller) and adds:
+Brings up the real-robot bringup (RealSense D435i + Vicon + semantic
+mapper + discrete-action controller) and adds:
   - vlm_client_node:        ROS service wrapping the remote SpaceOm/Qwen
                             HTTP server on the dev machine.
   - nav_orchestrator_node:  state-machine that calls the VLM at decision
@@ -30,7 +30,7 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('goal_class',     default_value='chair'),
         DeclareLaunchArgument('stop_distance_m', default_value='1.0'),
-        DeclareLaunchArgument('vicon_subject',  default_value='vicon/unitree'),
+        DeclareLaunchArgument('vicon_subject',  default_value='vicon/wheeled_robot'),
         DeclareLaunchArgument('vlm_url',
                               default_value='http://localhost:8008'),
         DeclareLaunchArgument('vlm_enabled',    default_value='true'),

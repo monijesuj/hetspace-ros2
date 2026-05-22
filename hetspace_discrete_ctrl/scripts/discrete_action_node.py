@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""HetSpace discrete-action controller for the Unitree quadruped.
+"""HetSpace discrete-action controller for a differential-drive wheeled robot.
 
 Translates atomic high-level commands into Twist streams on /cmd_vel.
 
 Key design points:
-  - The Unitree driver auto-zeros velocity if no Twist arrives within 400 ms
-    (cmd_vel_reset_timer in unitree_ros.cpp), so we MUST publish continuously
-    during execution. Default rate: 20 Hz.
+  - Publishes /cmd_vel continuously at publish_hz during execution so the
+    robot's driver watchdog (if any) stays satisfied.
   - State machine: IDLE -> EXECUTING -> (SUCCESS | FAILED) -> IDLE.
   - Open-loop timing by default; an optional /odom subscriber is wired but
-    closed-loop logic is gated behind a `closed_loop` parameter so we can
-    flip it on later without refactoring.
+    closed-loop logic is gated behind a `closed_loop` parameter.
   - Watchdog timer aborts and zeros velocity if an action overruns its
     expected duration by `watchdog_grace_s`.
-  - Velocity ramp on start/stop avoids jerk at the gait controller's input.
+  - Velocity ramp on start/stop avoids jerk at the drive controller's input.
 """
 from __future__ import annotations
 
@@ -25,13 +23,10 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Empty
 
 from hetspace_discrete_ctrl.msg import ActionStatus, DiscreteCmd
 
 
-# QoS matched to the Unitree driver's subscription
-# (KeepLast(1), BestEffort) — see unitree_ros.cpp:79.
 DRIVER_QOS = QoSProfile(depth=1)
 DRIVER_QOS.reliability = ReliabilityPolicy.BEST_EFFORT
 
@@ -52,11 +47,8 @@ class DiscreteActionNode(Node):
             ('cmd_vel_topic',     '/cmd_vel'),
             ('status_topic',      '/ctrl/status'),
             ('odom_topic',        '/odom'),
-            ('stand_up_topic',    'stand_up'),
-            ('stand_down_topic',  'stand_down'),
 
-            # Velocity envelope (m/s, rad/s). Conservative defaults — tune
-            # per robot. The Unitree's gait planner clamps internally too.
+            # Velocity envelope (m/s, rad/s). Tune per robot.
             ('linear_velocity',   0.30),
             ('angular_velocity',  0.50),
 
@@ -91,10 +83,6 @@ class DiscreteActionNode(Node):
             Twist, p('cmd_vel_topic').value, DRIVER_QOS)
         self.status_pub = self.create_publisher(
             ActionStatus, p('status_topic').value, 1)
-        self.stand_up_pub = self.create_publisher(
-            Empty, p('stand_up_topic').value, DRIVER_QOS)
-        self.stand_down_pub = self.create_publisher(
-            Empty, p('stand_down_topic').value, DRIVER_QOS)
 
         self.cmd_sub = self.create_subscription(
             DiscreteCmd, p('cmd_topic').value, self._on_command, 1)
@@ -122,10 +110,9 @@ class DiscreteActionNode(Node):
 
     # ----------------------------- callbacks ------------------------------
     def _on_command(self, msg: DiscreteCmd):
-        # STOP and STAND_DOWN preempt EXECUTING — they're emergency-safe.
+        # STOP preempts EXECUTING (emergency-safe).
         # Other commands are rejected mid-action to avoid mixing motions.
-        PREEMPTIVE = (DiscreteCmd.STOP, DiscreteCmd.STAND_DOWN)
-        if self.state == FsmState.EXECUTING and msg.action not in PREEMPTIVE:
+        if self.state == FsmState.EXECUTING and msg.action != DiscreteCmd.STOP:
             self.get_logger().warn(
                 f"Ignoring action {msg.action} while EXECUTING "
                 f"(current={self.current_action}). Send STOP first.")
@@ -133,17 +120,6 @@ class DiscreteActionNode(Node):
 
         if msg.action == DiscreteCmd.STOP:
             self._abort('stop_requested', success=True)
-            return
-        if msg.action == DiscreteCmd.STAND_UP:
-            self.stand_up_pub.publish(Empty())
-            self._publish_status(ActionStatus.SUCCESS, msg.action, 'stand_up')
-            return
-        if msg.action == DiscreteCmd.STAND_DOWN:
-            if self.state == FsmState.EXECUTING:
-                # Zero out velocity first, then issue stand_down.
-                self._abort('preempted_by_stand_down', success=True)
-            self.stand_down_pub.publish(Empty())
-            self._publish_status(ActionStatus.SUCCESS, msg.action, 'stand_down')
             return
 
         # Compute target Twist + duration for motion actions.
